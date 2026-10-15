@@ -1,0 +1,17 @@
+flowchart TD
+  A([Open simulator]) --> B[Enter states, alphabet, start/final states and transitions]
+  B --> C{Input valid?}
+  C -- No --> D[Show validation error]
+  D --> B
+  C -- Yes --> E[Create NFA model]
+  E --> F[Initialize reachable subset queue]
+  F --> G[Process subset/symbol unions until queue is empty]
+  G --> H[Build final subsets and transition table]
+  H --> I[Display diagrams and explanation]
+  I --> J[Enter string]
+  J --> K{String symbols valid?}
+  K -- No --> L[Show string error]
+  K -- Yes --> M[Run NFA and DFA]
+  M --> N[Display traces and compare results]
+  L --> J
+  N --> O([Finish])

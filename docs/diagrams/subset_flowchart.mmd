@@ -1,0 +1,17 @@
+flowchart TD
+  Start([Start]) --> Read[Read and validate NFA]
+  Read --> Init[Start subset = {q0}; queue = [{q0}]]
+  Init --> More{Queue non-empty?}
+  More -- No --> Mark[Mark subsets intersecting F as final]
+  Mark --> Output[Return reachable DFA]
+  Output --> End([End])
+  More -- Yes --> Pop[Remove subset S from queue]
+  Pop --> Symbol[Take next alphabet symbol a]
+  Symbol --> Union[Compute T = union of delta(q,a), q in S]
+  Union --> Store[Store DFA transition S --a--> T]
+  Store --> Seen{T discovered?}
+  Seen -- No --> Add[Add T to discovered set and queue]
+  Seen -- Yes --> Next{More symbols in alphabet?}
+  Add --> Next
+  Next -- Yes --> Symbol
+  Next -- No --> More

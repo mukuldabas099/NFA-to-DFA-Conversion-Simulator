@@ -1,0 +1,12 @@
+flowchart LR
+  User[Student] --> Input[NFA Input Module]
+  Input --> Validation[Input Validation Module]
+  Validation -->|valid NFA| Engine[Subset Construction Engine]
+  Engine --> StateGen[DFA State Generation]
+  StateGen --> Table[Transition Table Module]
+  StateGen --> Visual[Automata Visualization Module]
+  Input --> Test[String Testing Module]
+  StateGen --> Test
+  Table --> Screens[Streamlit Output Screens]
+  Visual --> Screens
+  Test --> Screens

@@ -1,0 +1,13 @@
+flowchart LR
+  A[Text input: Q, Sigma, q0, F, transitions] --> B[Parser]
+  B --> C{Validation}
+  C -->|invalid| E[Error message]
+  C -->|valid| D[NFA model]
+  D --> F[Subset construction]
+  F --> G[DFA plus ordered conversion trace]
+  D --> H[NFA simulation]
+  G --> I[DFA simulation]
+  D --> J[NFA table and diagram]
+  G --> K[DFA table and diagram]
+  H --> L[Paired acceptance report]
+  I --> L

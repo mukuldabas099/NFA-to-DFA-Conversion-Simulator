@@ -1,0 +1,21 @@
+flowchart LR
+  learner[Student / Learner]
+  subgraph simulator[ NFA-to-DFA Simulator ]
+    input((Define NFA))
+    validate((Validate NFA))
+    viewnfa((View NFA diagram))
+    convert((Convert by subset construction))
+    inspect((Inspect steps and DFA table))
+    viewdfa((View DFA diagram))
+    test((Test input string))
+    about((Review project and team))
+  end
+  learner --> input
+  learner --> viewnfa
+  learner --> convert
+  learner --> inspect
+  learner --> viewdfa
+  learner --> test
+  learner --> about
+  input -. include .-> validate
+  convert -. include .-> inspect
