@@ -1,0 +1,232 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { color-scheme: light; font-family: 'Segoe UI', Arial, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: transparent; color: #203142; }
+    .shell { padding: 8px 2px 3px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 8px; }
+    button, input, select { font: inherit; border-radius: 7px; border: 1px solid #cad6e2; padding: 7px 9px; }
+    button { cursor: pointer; background: #f8fafc; color: #203142; }
+    button:hover { border-color: #2374ab; color: #145783; }
+    button.primary { background: #2374ab; color: #fff; border-color: #2374ab; font-weight: 650; }
+    button.danger { color: #a32929; }
+    input { width: 125px; }
+    select { max-width: 95px; }
+    .hint { color: #587084; font-size: 13px; margin: 5px 0 9px; min-height: 18px; }
+    .canvas-wrap { border: 1px solid #d6e3ed; border-radius: 11px; overflow: hidden; }
+    svg { width: 100%; height: auto; display: block; touch-action: none; }
+    .node { cursor: grab; }
+    .node:active { cursor: grabbing; }
+    .edge { cursor: pointer; }
+    body[data-theme="dark"] { color-scheme: dark; color: #E2E8F0; }
+    body[data-theme="dark"] button,
+    body[data-theme="dark"] input,
+    body[data-theme="dark"] select { background: #1E293B; color: #E2E8F0; border-color: #334155; }
+    body[data-theme="dark"] button:hover { border-color: #60A5FA; color: #60A5FA; }
+    body[data-theme="dark"] button.primary { background: #60A5FA; color: #0F172A; border-color: #60A5FA; }
+    body[data-theme="dark"] button.danger { color: #FCA5A5; }
+    body[data-theme="dark"] .hint { color: #AAB7C8; }
+    body[data-theme="dark"] .canvas-wrap { border-color: #334155; }
+    @media (max-width: 650px) { .toolbar { gap: 5px; } button, input, select { padding: 6px 7px; font-size: 12px; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="toolbar">
+      <input id="new-state" aria-label="New state name" placeholder="New state" />
+      <button id="add-state">Add state</button>
+      <select id="symbol" aria-label="Transition symbol"></select>
+      <button id="add-edge">Add edge</button>
+      <button id="initial">Set initial</button>
+      <button id="final">Toggle final</button>
+      <button id="delete-edge" class="danger">Delete selected edge</button>
+      <button id="delete-state" class="danger">Delete selected state</button>
+      <button id="apply" class="primary">Apply graph changes</button>
+    </div>
+    <div class="hint" id="hint">Drag states to arrange them. Select two states to add an edge.</div>
+    <div class="canvas-wrap"><svg id="graph" viewBox="0 0 960 540" role="img" aria-label="Drag-and-drop automaton graph"></svg></div>
+  </div>
+  <script>
+    const post = (type, payload = {}) => parent.postMessage({isStreamlitMessage: true, type, ...payload}, "*");
+    const ready = () => post("streamlit:componentReady", {apiVersion: 1});
+    const height = () => post("streamlit:setFrameHeight", {height: document.body.scrollHeight + 6});
+    const NS = "http://www.w3.org/2000/svg";
+    let model = null;
+    let positions = {};
+    let sourceSelection = null;
+    let targetSelection = null;
+    let selectedEdge = null;
+    let activeDrag = null;
+    let theme = {dark: false};
+    const graph = document.getElementById("graph");
+    const hint = document.getElementById("hint");
+    const symbolSelect = document.getElementById("symbol");
+
+    function defaults(states) {
+      const result = {};
+      states.forEach((state, index) => {
+        const angle = (2 * Math.PI * index / Math.max(1, states.length)) - Math.PI / 2;
+        result[state] = {x: 50 + 34 * Math.cos(angle), y: 50 + 34 * Math.sin(angle)};
+      });
+      return result;
+    }
+    function point(state) {
+      const p = positions[state] || {x: 50, y: 50};
+      return {x: 80 + p.x * 8, y: 70 + p.y * 4};
+    }
+    function setHint(message) { hint.textContent = message; }
+    function selectState(state) {
+      selectedEdge=null;
+      if (!sourceSelection) { sourceSelection=state; targetSelection=null; setHint(`Selected ${state}. Select another state, then Add edge; choose a symbol first.`); }
+      else if (!targetSelection) { targetSelection=state; setHint(`Selected ${sourceSelection} → ${state}. Choose a symbol and add the edge, or set initial/final state.`); }
+      else { sourceSelection=state; targetSelection=null; setHint(`Selected ${state}. Select another state to add an edge.`); }
+      render();
+    }
+    function svg(tag, attrs = {}) {
+      const element = document.createElementNS(NS, tag);
+      for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+      return element;
+    }
+    function render() {
+      if (!model) return;
+      const bg = theme.dark ? "#0F172A" : "#FFFFFF";
+      const fill = theme.dark ? "#1E293B" : "#EAF4FB";
+      const ink = theme.dark ? "#E2E8F0" : "#10233F";
+      const edgeColor = theme.dark ? "#AAB7C8" : "#59768D";
+      const accent = theme.dark ? "#60A5FA" : "#2374AB";
+      graph.replaceChildren();
+      graph.append(svg("rect", {width: 960, height: 540, fill: bg}));
+      const defs = svg("defs");
+      const marker = svg("marker", {id: "arrow", markerWidth: 10, markerHeight: 8, refX: 8, refY: 4, orient: "auto"});
+      marker.append(svg("path", {d: "M0,0 L9,4 L0,8 z", fill: edgeColor}));
+      defs.append(marker); graph.append(defs);
+      const edgeLayer = svg("g", {id: "edge-layer"});
+      graph.append(edgeLayer);
+      const stateLayer = svg("g", {id: "state-layer"});
+      graph.append(stateLayer);
+      model.transitions.forEach((edge, index) => {
+        const a = point(edge.source), b = point(edge.destination);
+        const isLoop = edge.source === edge.destination;
+        let path, lx, ly;
+        if (isLoop) {
+          path = `M ${a.x-17} ${a.y-24} C ${a.x-58} ${a.y-83}, ${a.x+58} ${a.y-83}, ${a.x+17} ${a.y-24}`;
+          lx = a.x; ly = a.y - 75;
+        } else {
+          const dx = b.x-a.x, dy = b.y-a.y, len = Math.max(1, Math.hypot(dx, dy));
+          const ux = dx/len, uy = dy/len, sx=a.x+ux*30, sy=a.y+uy*30, ex=b.x-ux*35, ey=b.y-uy*35;
+          const bend = index % 2 === 0 ? 20 : -20;
+          const cx=(sx+ex)/2-uy*bend, cy=(sy+ey)/2+ux*bend;
+          path = `M ${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}`;
+          lx=(sx+2*cx+ex)/4; ly=(sy+2*cy+ey)/4-6;
+        }
+        const group = svg("g", {class: "edge", tabindex: 0, role: "button", "aria-label": `${edge.source} to ${edge.destination} on ${edge.symbol}`});
+        group.append(svg("path", {d: path, fill: "none", stroke: selectedEdge===index ? accent : edgeColor, "stroke-width": selectedEdge===index ? 4 : 2, "marker-end": "url(#arrow)"}));
+        const label = svg("text", {x: lx, y: ly, "text-anchor": "middle", "font-family": "Arial,sans-serif", "font-size": 15, fill: accent});
+        label.textContent = edge.symbol; group.append(label);
+        group.addEventListener("click", event => { event.stopPropagation(); selectedEdge=index; sourceSelection=null; targetSelection=null; setHint(`Selected edge ${edge.source} → ${edge.destination} on ${edge.symbol}. Delete it or select states to add another.`); render(); });
+        group.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectedEdge=index; render(); } });
+        edgeLayer.append(group);
+      });
+      model.states.forEach(state => {
+        const p=point(state), selected=state===sourceSelection || state===targetSelection;
+        const node=svg("g", {class:"node", transform:`translate(${p.x} ${p.y})`, tabindex:0, role:"button", "data-state":state, "aria-label":`${state}${state===model.initial_state?", initial":""}${model.final_states.includes(state)?", final":""}`});
+        node.append(svg("circle", {r:30, fill, stroke:selected?accent:(model.final_states.includes(state)?accent:edgeColor), "stroke-width":selected?4:2.2}));
+        if (model.final_states.includes(state)) node.append(svg("circle", {r:24, fill:"none", stroke:accent, "stroke-width":1.5}));
+        const title=svg("text", {x:0,y:5,"text-anchor":"middle","font-family":"Arial,sans-serif","font-size":14,fill:ink}); title.textContent=state; node.append(title);
+        if (state===model.initial_state) {
+          const start=svg("path", {d:"M -66 0 L -34 0",fill:"none",stroke:accent,"stroke-width":2.5,"marker-end":"url(#arrow)"});
+          stateLayer.append(start);
+        }
+        node.addEventListener("pointerdown", event => { event.preventDefault(); graph.setPointerCapture(event.pointerId); activeDrag={state,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,moved:false}; });
+        node.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); sourceSelection=state; render(); } });
+        stateLayer.append(node);
+      });
+      graph.onpointermove = event => {
+        if (!activeDrag || activeDrag.pointerId!==event.pointerId) return;
+        const p=positions[activeDrag.state] || {x:50,y:50};
+        const rect=graph.getBoundingClientRect();
+        const dx=(event.clientX-activeDrag.startX)*960/rect.width;
+        const dy=(event.clientY-activeDrag.startY)*540/rect.height;
+        if (Math.abs(dx)+Math.abs(dy)>2) activeDrag.moved=true;
+        const nx=Math.max(8,Math.min(92,p.x+dx/8));
+        const ny=Math.max(12,Math.min(88,p.y+dy/4));
+        positions[activeDrag.state]={x:nx,y:ny}; activeDrag.startX=event.clientX; activeDrag.startY=event.clientY;
+        const node=stateLayer.querySelector(`[data-state="${CSS.escape(activeDrag.state)}"]`);
+        if (node) node.setAttribute("transform",`translate(${80+nx*8} ${70+ny*4})`);
+        render();
+      };
+      graph.onpointerup = event => {
+        if (activeDrag?.pointerId!==event.pointerId) return;
+        const completed=activeDrag; activeDrag=null;
+        if (completed.moved) setHint(`Moved ${completed.state}. Apply graph changes to keep the new layout and edits.`);
+        else selectState(completed.state);
+      };
+      graph.onpointercancel = () => { activeDrag=null; };
+      height();
+    }
+    function updateSymbols() {
+      symbolSelect.replaceChildren();
+      const symbols=[...model.alphabet,...(model.epsilon? ["ε"]:[])];
+      symbols.forEach(symbol=>{const option=document.createElement("option");option.value=symbol;option.textContent=symbol;symbolSelect.append(option);});
+    }
+    function apply() {
+      post("streamlit:setComponentValue", {dataType:"json", value:{
+        states:model.states, alphabet:model.alphabet, initial_state:model.initial_state,
+        final_states:model.final_states, transitions:model.transitions, layout:positions,
+      }});
+      setHint("Changes applied to the simulator. Continue editing or save the project from Project Save / Load.");
+    }
+    document.getElementById("add-state").onclick=()=>{
+      const input=document.getElementById("new-state"), name=input.value.trim();
+      if (!name) { setHint("Enter a state name first."); return; }
+      if (/[\s,]/.test(name)) { setHint("State names cannot contain spaces or commas."); return; }
+      if (model.states.includes(name)) { setHint("That state already exists."); return; }
+      model.states.push(name); positions[name]={x:50,y:50}; input.value=""; render(); setHint(`Added ${name}. Apply graph changes to keep it.`);
+    };
+    document.getElementById("add-edge").onclick=()=>{
+      if (!sourceSelection || !targetSelection) { setHint("Select a source and destination state on the diagram first."); return; }
+      const symbol=symbolSelect.value;
+      if (model.transitions.some(e=>e.source===sourceSelection&&e.destination===targetSelection&&e.symbol===symbol)) { setHint("That transition already exists."); return; }
+      model.transitions.push({source:sourceSelection,symbol,destination:targetSelection}); selectedEdge=model.transitions.length-1; render(); setHint(`Added ${sourceSelection} → ${targetSelection} on ${symbol}. Apply graph changes to keep it.`);
+    };
+    document.getElementById("initial").onclick=()=>{ if (!sourceSelection) return setHint("Select a state first."); model.initial_state=sourceSelection; render(); };
+    document.getElementById("final").onclick=()=>{
+      if (!sourceSelection) return setHint("Select a state first.");
+      model.final_states=model.final_states.includes(sourceSelection)?model.final_states.filter(s=>s!==sourceSelection):[...model.final_states,sourceSelection]; render();
+    };
+    document.getElementById("delete-edge").onclick=()=>{
+      if (selectedEdge===null) return setHint("Click an edge to select it first.");
+      model.transitions.splice(selectedEdge,1); selectedEdge=null; render(); setHint("Removed the selected edge. Apply graph changes to keep it.");
+    };
+    document.getElementById("delete-state").onclick=()=>{
+      if (!sourceSelection) return setHint("Select a state first.");
+      if (model.states.length<2) return setHint("An automaton must keep at least one state.");
+      const removed=sourceSelection; model.states=model.states.filter(s=>s!==removed); model.transitions=model.transitions.filter(e=>e.source!==removed&&e.destination!==removed); model.final_states=model.final_states.filter(s=>s!==removed); delete positions[removed]; if(model.initial_state===removed) model.initial_state=model.states[0]; sourceSelection=null; targetSelection=null; render(); setHint(`Removed ${removed} and its transitions. Apply graph changes to keep it.`);
+    };
+    document.getElementById("apply").onclick=apply;
+
+    window.addEventListener("message", event=>{
+      if (event.data?.type!=="streamlit:render") return;
+      const args=event.data.args || {};
+      const incoming=args.model;
+      theme={dark:Boolean(args.dark_mode)};
+      document.body.dataset.theme=theme.dark?"dark":"light";
+      const themeChanged=window.lastDark!==theme.dark;
+      if (!model || args.revision!==window.lastRevision) {
+        model=JSON.parse(JSON.stringify(incoming));
+        positions={...defaults(model.states),...(args.layout||{})};
+        sourceSelection=null; targetSelection=null; selectedEdge=null;
+        window.lastRevision=args.revision;
+        updateSymbols(); render();
+      } else if (themeChanged) render();
+      window.lastDark=theme.dark;
+    });
+    ready();
+    height();
+  </script>
+</body>
+</html>
